@@ -1,43 +1,19 @@
 # Inu（いぬ）
 
-アプリやWebのアイデアを形にしたい方へ。
-iOS / Webの開発と、既存サービスの改善をご相談ください。
+I’m an independent developer. I research AI agent systems, build iOS and web products, and use AI to explore and develop new businesses.
 
-## 開発しているもの
+## Current work
 
-### ととのう固定費
+- **AI agents and harness engineering** — I study and prototype the tools, workflows, and evaluation methods that support AI agents. My focus is on building systems that can adapt as AI models improve.
+- **Aelios OS** — I’m developing a workspace for coordinating work with AI agents. I use tools such as Grok for research, business operations, and evaluating new opportunities.
+- **iOS and web products** — I build with Swift, SwiftUI, and TypeScript. [Totonou Fixed Costs](https://apps.apple.com/jp/app/id6469480108) is my iPhone app for tracking recurring expenses and seeing how much is left to spend.
 
-毎月の固定費をまとめて、使えるお金を見える化するiPhoneアプリです。
-SwiftUIで開発しています。
+## 日本語
 
-[App Storeで見る](https://apps.apple.com/jp/app/id6469480108)
+個人開発者のInu（いぬ）です。AIエージェント基盤を研究し、iOS・Webプロダクトの開発や、AIを活用した事業開発に取り組んでいます。
 
-### Web
+- **AIエージェントとハーネスエンジニアリング** ― エージェントを支えるツールやワークフロー、評価方法を研究・試作し、AIモデルが進化しても取り入れやすいシステムを設計しています。
+- **Aelios OS** ― AIエージェントと進める作業を管理するワークスペースを開発中です。Grokなどを調査、事業運営、新しい事業機会の検証に活用しています。
+- **iOS・Webプロダクト** ― Swift、SwiftUI、TypeScriptを使って開発しています。iPhoneアプリ「[ととのう固定費](https://apps.apple.com/jp/app/id6469480108)」では、毎月の固定費をまとめ、使えるお金を確認できます。
 
-aelios.jp のWeb開発に取り組んでいます。
-
-[Webサイトを見る](https://aelios.jp/)
-
-## ご相談いただけること
-
-- iOSアプリの開発・画面改善（Swift / SwiftUI）
-- Webサイト・Webアプリの開発・改善（TypeScript / JavaScript）
-- AIを活用した開発の進め方や、作業の自動化に関する相談
-
-目的と現在の状況を伺い、取り組む範囲と進め方を一緒に整理します。
-対応できる内容・時期は、ご相談のうえでお伝えします。
-
-## 開発のご相談
-
-[Webサイトのお問い合わせへ](https://aelios.jp/#c)
-
-「作りたいもの・困っていること」「現在の状況」「希望時期」をお知らせください。
-構想段階のご相談もどうぞ。
-
-## English
-
-I'm Inu, an iOS and web developer working with SwiftUI, TypeScript, and AI-assisted development.
-I build Totonou Fixed Costs, an iPhone app for managing recurring expenses.
-
-For project inquiries, please [contact me through my website](https://aelios.jp/#c).
-Share your goals, current situation, and preferred timeline so we can discuss the scope.
+[Website / ウェブサイト](https://aelios.jp/) · [Contact / お問い合わせ](https://aelios.jp/#c)
