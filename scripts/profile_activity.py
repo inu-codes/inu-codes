@@ -22,6 +22,7 @@ EVENTS = f"{API}/events/public?per_page=100"
 REPOS = f"{API}/repos?type=owner&per_page=100"
 PAGE_SIZE = 100
 GENERATED_BRANCH = "profile-generated"
+GENERATED_REPO = f"{ACCOUNT}/{ACCOUNT}"
 EVENT_TYPES = {
     "PushEvent", "CreateEvent", "DeleteEvent", "IssuesEvent",
     "IssueCommentEvent", "PullRequestEvent", "PullRequestReviewEvent",
@@ -87,7 +88,8 @@ def fetch_page(url):
         return rows, ", ".join(response.headers.get_all("Link", []))
 
 
-def pages(endpoint, limit, fetch):
+def pages(endpoint, limit, fetch, *, allow_cap=False):
+    last_page = None
     for page in range(1, limit + 1):
         rows, links = fetch(f"{endpoint}&page={page}")
         if type(rows) is not list or len(rows) > PAGE_SIZE:
@@ -104,14 +106,26 @@ def pages(endpoint, limit, fetch):
         # Follow the page number ourselves. GitHub may normalize the API URL
         # in Link headers, so use it only to check that pagination is coherent.
         next_page = linked_pages.get("next")
+        advertised_last = linked_pages.get("last")
+        if advertised_last is not None:
+            if advertised_last < page or last_page not in (None, advertised_last):
+                raise InvalidData("Contradictory GitHub last page")
+            last_page = advertised_last
         if (
-            next_page is not None and (len(rows) != PAGE_SIZE or next_page != page + 1)
-            or linked_pages.get("last", page) > page and next_page is None
+            linked_pages.get("first", 1) != 1
+            or "prev" in linked_pages and linked_pages["prev"] != page - 1
+            or next_page is not None and (
+                len(rows) != PAGE_SIZE or next_page != page + 1
+                or last_page is not None and next_page > last_page
+            )
+            or last_page is not None and page < last_page and next_page is None
         ):
             raise InvalidData("Incomplete GitHub page")
         yield rows
-        if len(rows) < PAGE_SIZE:
+        if len(rows) < PAGE_SIZE or page == last_page:
             return
+    if not allow_cap:
+        raise InvalidData("Could not verify the end of the repository listing")
 
 
 def require_int(value, minimum):
@@ -129,16 +143,22 @@ def selected_events(rows, now):
         kind = row.get("type")
         created = row.get("created_at")
         actor = row.get("actor")
+        repo = row.get("repo")
         if (
             row.get("public") is not True
             or type(event_id) is not str or not re.fullmatch(r"[1-9][0-9]{0,23}", event_id)
             or type(kind) is not str or not re.fullmatch(r"[A-Za-z]+Event", kind)
             or type(actor) is not dict or type(actor.get("login")) is not str
             or not actor["login"]
+            or type(repo) is not dict or type(repo.get("name")) is not str
+            or not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", repo["name"])
+            or repo.get("private", False) is not False
+            or repo.get("visibility", "public") != "public"
             or type(created) is not str
             or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", created)
         ):
             raise InvalidData("Invalid public event fields")
+        repo_id = require_int(repo.get("id"), 1)
         instant = datetime.strptime(created, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
         if instant > now:
             raise InvalidData("Public event has a future timestamp")
@@ -161,7 +181,8 @@ def selected_events(rows, now):
                     raise InvalidData("Invalid GitHub branch or tag event")
                 generated = ref_type == "branch" and ref == GENERATED_BRANCH
 
-        signature = (kind, actor["login"], instant, generated)
+        generated = generated and repo["name"] == GENERATED_REPO
+        signature = (kind, actor["login"], instant, repo_id, repo["name"], generated)
         if event_id in seen:
             if seen[event_id] != signature:
                 raise InvalidData("Conflicting duplicate event")
@@ -187,13 +208,11 @@ def repo_totals(fetch):
                 raise InvalidData("Duplicate public repository")
             ids.add(repo_id)
             stars += require_int(row.get("stargazers_count"), 0)
-        if len(rows) < PAGE_SIZE:
-            return len(ids), stars
-    raise InvalidData("Could not verify the end of the repository listing")
+    return len(ids), stars
 
 
 def collect(fetch=fetch_page, now=None):
-    rows = [row for page in pages(EVENTS, 3, fetch) for row in page]
+    rows = [row for page in pages(EVENTS, 3, fetch, allow_cap=True) for row in page]
     repositories, stars = repo_totals(fetch)
     now = now if now is not None else datetime.now(timezone.utc)
     monday = now.date() - timedelta(days=now.weekday())

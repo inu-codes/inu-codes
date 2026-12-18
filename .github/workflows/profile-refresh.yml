@@ -47,52 +47,14 @@ jobs:
           path: ${{ runner.temp }}/profile-pair
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.sha }}
+          path: reviewed
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
           ref: refs/heads/profile-generated
           path: generated
       - name: Publish only the SVG pair
         working-directory: generated
         shell: bash
-        run: |
-          expected_tree=$'100644 blob activity-dark.svg\n100644 blob activity-light.svg'
-          verify_tree() {
-            local entries
-            entries=$(git ls-tree --format='%(objectmode) %(objecttype) %(path)' "$1")
-            [[ "$entries" == "$expected_tree" ]]
-          }
-
-          verify_tree HEAD
-          pair="$RUNNER_TEMP/profile-pair"
-          pair_entries=$(find "$pair" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort)
-          [[ "$pair_entries" == $'activity-dark.svg\nactivity-light.svg' ]]
-          for svg in activity-light.svg activity-dark.svg; do
-            [[ -f "$pair/$svg" && ! -L "$pair/$svg" ]] || exit 1
-            cp -- "$pair/$svg" "$svg"
-          done
-          git add -- activity-light.svg activity-dark.svg
-          verify_tree "$(git write-tree)"
-          git diff --cached --check
-          changed=$(git diff --cached --name-only)
-          case "$changed" in
-            '') exit 0 ;;
-            activity-dark.svg|activity-light.svg|$'activity-dark.svg\nactivity-light.svg') ;;
-            *) exit 1 ;;
-          esac
-
-          # Refuse branch creation or replacement if the remote moves after checkout.
-          export PROFILE_BASE
-          PROFILE_BASE=$(git rev-parse HEAD)
-          hooks=$(mktemp -d "$RUNNER_TEMP/profile-hooks.XXXXXX")
-          cat > "$hooks/pre-push" <<'HOOK'
-          #!/bin/bash
-          set -euo pipefail
-          read -r local_ref local_oid remote_ref remote_oid || exit 1
-          [[ "$remote_ref" == refs/heads/profile-generated && "$remote_oid" == "$PROFILE_BASE" ]] || exit 1
-          if read -r extra; then exit 1; fi
-          HOOK
-          chmod +x "$hooks/pre-push"
-
-          git -c user.name='github-actions[bot]' \
-              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-              commit -m 'Refresh public activity SVGs'
-          verify_tree HEAD
-          git -c core.hooksPath="$hooks" push origin HEAD:refs/heads/profile-generated
+        run: bash ../reviewed/scripts/publish-profile-activity.sh "$RUNNER_TEMP/profile-pair"

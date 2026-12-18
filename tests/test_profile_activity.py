@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from email.message import Message
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -21,6 +22,7 @@ def event(number, created="2026-01-26T00:00:00Z", kind="PushEvent", **fields):
         "id": str(number),
         "public": True,
         "actor": {"login": activity.ACCOUNT},
+        "repo": {"id": 1, "name": "inu-codes/inu-codes"},
         "type": kind,
         "created_at": created,
         "payload": {"ref": "refs/heads/main"},
@@ -101,6 +103,13 @@ class ActivityTests(unittest.TestCase):
 
     def test_event_cap_and_cross_page_duplicate(self):
         fixture = Fixture([event(n) for n in range(1, 300)] + [event(100), event(300)])
+        for page in (1, 2, 3):
+            url = f"{activity.EVENTS}&page={page}"
+            rows, _ = fixture.pages[url]
+            fixture.pages[url] = rows, (
+                f'<{activity.EVENTS}&page={page + 1}>; rel="next", '
+                f'<{activity.EVENTS}&page=4>; rel="last"'
+            )
         snapshot = activity.collect(fixture, NOW)
         self.assertTrue(snapshot.capped)
         self.assertEqual(snapshot.counts, (0, 0, 0, 299))
@@ -110,6 +119,13 @@ class ActivityTests(unittest.TestCase):
         self.assertIn("≥299", chart)
         self.assertIn("≥0", chart)
         self.assertIn("300-event cap reached", chart)
+
+        terminal = Fixture([event(n) for n in range(1, 301)])
+        first, third = (f"{activity.EVENTS}&page={n}" for n in (1, 3))
+        rows, link = terminal.pages[first]
+        terminal.pages[first] = rows, f'{link}, <{third}>; rel="last"'
+        self.assertTrue(activity.collect(terminal, NOW).capped)
+        self.assertNotIn(f"{activity.EVENTS}&page=4", terminal.calls)
 
     def test_repo_pagination_complete_or_fail(self):
         rows = [repo(n, 1) for n in range(1, 102)]
@@ -131,6 +147,10 @@ class ActivityTests(unittest.TestCase):
             ([], f'<{activity.REPOS}&page=2>; rel="next"'),
             ([], f'<{activity.REPOS}&page=3>; rel="last"'),
             ([repo(n) for n in range(1, 101)], f'<{activity.REPOS}&page=3>; rel="next"'),
+            ([], f'<{activity.REPOS}&page=0>; rel="last"'),
+            ([], f'<{activity.REPOS}&page=1&page=2>; rel="last"'),
+            ([], f'<{activity.REPOS}&page=2>; rel="first"'),
+            ([], f'<{activity.REPOS}&page=1>; rel="prev"'),
             ([], "malformed"),
         ]:
             with self.subTest(header=header), self.assertRaises(activity.InvalidData):
@@ -138,11 +158,71 @@ class ActivityTests(unittest.TestCase):
                 fixture.pages[f"{activity.REPOS}&page=1"] = rows, header
                 activity.collect(fixture, NOW)
 
+    def test_advertised_last_page_is_required_before_staging(self):
+        fixture = Fixture(repos=[repo(n, 1) for n in range(1, 202)])
+        first, second, third = (f"{activity.REPOS}&page={n}" for n in (1, 2, 3))
+        first_rows, first_link = fixture.pages[first]
+        fixture.pages[first] = first_rows, f'{first_link}, <{third}>; rel="last"'
+        second_rows, second_link = fixture.pages[second]
+        fixture.pages[third] = fixture.pages[third][0], f'<{second}>; rel="prev"'
+        snapshot = activity.collect(fixture, NOW)
+        self.assertEqual((snapshot.repositories, snapshot.stars), (201, 201))
+        self.assertEqual(fixture.calls[-3:], [first, second, third])
+
+        for rows, header in (
+            ([], ""),
+            (second_rows[:1], ""),
+            (second_rows, ""),
+            (second_rows[:1], second_link),
+            (second_rows, f'<{second}>; rel="last"'),
+            (second_rows, f'{second_link}, <{activity.REPOS}&page=4>; rel="last"'),
+            (second_rows, f'{second_link}, <{first}>; rel="last"'),
+            (second_rows, f'{second_link}, <{second}>; rel="last"'),
+        ):
+            with self.subTest(rows=len(rows), header=header), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / "stage"
+                fixture.pages[second] = rows, header
+                with self.assertRaises(activity.InvalidData):
+                    activity.generate(output, fixture, NOW)
+                self.assertFalse(output.exists())
+
+    def test_next_cannot_extend_past_advertised_last_page(self):
+        fixture = Fixture(repos=[repo(n) for n in range(1, 202)])
+        first, second = (f"{activity.REPOS}&page={n}" for n in (1, 2))
+        rows, link = fixture.pages[first]
+        fixture.pages[first] = rows, f'{link}, <{second}>; rel="last"'
+        with self.assertRaises(activity.InvalidData):
+            activity.collect(fixture, NOW)
+
+    def test_only_exact_profile_repository_ref_is_excluded(self):
+        for kind, payload in (
+            ("PushEvent", {"ref": "refs/heads/profile-generated"}),
+            ("CreateEvent", {"ref_type": "branch", "ref": "profile-generated"}),
+            ("DeleteEvent", {"ref_type": "branch", "ref": "profile-generated"}),
+        ):
+            other = event(2, kind=kind, payload=payload,
+                          repo={"id": 2, "name": "inu-codes/another-repo"})
+            with self.subTest(kind=kind):
+                snapshot = activity.collect(Fixture(events=[
+                    event(1, kind=kind, payload=payload),
+                    other, other.copy(),
+                    event(3, kind=kind, payload=payload,
+                          repo={"id": 3, "name": "INU-CODES/inu-codes"}),
+                    event(4, kind=kind, payload=payload, actor={"login": "INU-CODES"},
+                          repo=other["repo"]),
+                ]), NOW)
+                self.assertEqual(snapshot.counts, (0, 0, 0, 2))
+
     def test_rejects_invalid_or_private_data(self):
         for bad in (
             event(1, public=False), event(1, public=1), event(1, actor=[]),
             event(1, created="2026-01-29T00:00:00Z"), event(1, created="2026-01-26"),
             event(1, payload={}), event(1, type="<script>"),
+            event(1, repo=None), event(1, repo={"id": 1}),
+            event(1, repo={"id": True, "name": "inu-codes/example"}),
+            event(1, repo={"id": 1, "name": "example"}),
+            event(1, repo={"id": 1, "name": "inu-codes/example", "private": True}),
+            event(1, repo={"id": 1, "name": "inu-codes/example", "visibility": "internal"}),
         ):
             with self.subTest(event=bad), self.assertRaises(ValueError):
                 activity.collect(Fixture(events=[bad]), NOW)
@@ -154,6 +234,10 @@ class ActivityTests(unittest.TestCase):
                 activity.collect(Fixture(repos=[bad]), NOW)
         with self.assertRaises(activity.InvalidData):
             activity.collect(Fixture(events=[event(1), event(1, kind="IssueCommentEvent")]), NOW)
+        with self.assertRaises(activity.InvalidData):
+            activity.collect(Fixture(events=[
+                event(1), event(1, repo={"id": 2, "name": "inu-codes/another-repo"}),
+            ]), NOW)
 
     def test_both_images_deterministic_and_ignore_untrusted_fields(self):
         unwanted = '<untrusted>&"\u2603'
@@ -221,7 +305,7 @@ class ActivityTests(unittest.TestCase):
 
 class ProfileChecks(unittest.TestCase):
     def test_static_images_and_motion(self):
-        for name in ("hero-light", "hero-dark", "totonou", "selected-work-light", "selected-work-dark"):
+        for name in ("hero-light", "hero-dark", "selected-work-light", "selected-work-dark"):
             with self.subTest(name=name):
                 root = ET.parse(ROOT / "assets" / f"{name}.svg").getroot()
                 self.assertEqual(root.tag, f"{{{activity.SVG_NS}}}svg")
@@ -295,13 +379,12 @@ class ProfileChecks(unittest.TestCase):
         self.assertIn(gate, publish)
         self.assertIn("needs: generate", publish)
         self.assertIn("permissions:\n      contents: write", publish)
-        self.assertIn("ref: refs/heads/profile-generated", publish)
-        self.assertIn("verify_tree HEAD", publish)
-        self.assertIn('verify_tree "$(git write-tree)"', publish)
-        self.assertIn("git add -- activity-light.svg activity-dark.svg", publish)
-        self.assertIn("'') exit 0 ;;", publish)
-        self.assertIn("push origin HEAD:refs/heads/profile-generated", publish)
-        self.assertNotIn("--force", publish)
+        self.assertIn("ref: ${{ github.sha }}\n          path: reviewed\n"
+                      "          persist-credentials: false", publish)
+        self.assertIn("ref: refs/heads/profile-generated\n          path: generated", publish)
+        self.assertIn("working-directory: generated", publish)
+        self.assertIn('bash ../reviewed/scripts/publish-profile-activity.sh "$RUNNER_TEMP/profile-pair"',
+                      publish)
         self.assertNotIn("secrets.", refresh)
         self.assertNotIn("pull_request_target", refresh + ci)
         self.assertIn("pull_request:\n    branches: [main]", ci)
@@ -311,23 +394,133 @@ class ProfileChecks(unittest.TestCase):
         self.assertIn("unittest discover", ci)
         self.assertNotIn("profile_activity.py", ci)
 
-    def test_push_hook_rejects_missing_moved_and_wrong_refs(self):
-        workflow = (ROOT / ".github/workflows/profile-refresh.yml").read_text()
-        hook = workflow.split('<<\'HOOK\'\n', 1)[1].split("\n          HOOK", 1)[0]
-        hook = "\n".join(line[10:] for line in hook.splitlines())
-        base = "1" * 40
-        for remote, oid, ok in (
-            ("refs/heads/profile-generated", base, True),
-            ("refs/heads/profile-generated", "0" * 40, False),
-            ("refs/heads/profile-generated", "2" * 40, False),
-            ("refs/heads/main", base, False),
-        ):
-            with self.subTest(remote=remote, oid=oid):
-                result = subprocess.run(
-                    ["/bin/bash", "-c", hook], env={"PROFILE_BASE": base},
-                    input=f"HEAD {'3' * 40} {remote} {oid}\n", text=True, capture_output=True,
-                )
-                self.assertEqual(result.returncode == 0, ok)
+
+class PublishTests(unittest.TestCase):
+    branch = "refs/heads/profile-generated"
+    main = "refs/heads/main"
+    names = ("activity-dark.svg", "activity-light.svg")
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        self.checkout = root / "checkout"
+        self.checkout.mkdir()
+        self.remote = root / "remote.git"
+        self.pair = root / "pair"
+        self.pair.mkdir()
+        self.env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        self.env.update(GIT_ALLOW_PROTOCOL="file", GIT_CONFIG_NOSYSTEM="1",
+                        GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
+        self.git("init", "--bare", "--initial-branch=main", "--template=", str(self.remote))
+        self.git("init", "--initial-branch=main", "--template=")
+        self.git("config", "user.name", "Offline Test")
+        self.git("config", "user.email", "test@example.invalid")
+        self.git("remote", "add", "origin", str(self.remote))
+        self.write_pair(self.checkout, 0)
+        self.git("add", "--", *self.names)
+        self.git("commit", "-m", "Initial pair")
+        self.git("switch", "-c", "profile-generated")
+        self.write_pair(self.checkout, 1)
+        self.git("commit", "-am", "Previous pair")
+        self.git("push", "origin", f"{self.main}:{self.main}", f"{self.branch}:{self.branch}")
+        self.write_pair(self.pair, 2)
+
+    def git(self, *args, bare=False):
+        prefix = ["git", f"--git-dir={self.remote}"] if bare else ["git"]
+        return subprocess.run(
+            [*prefix, *args], cwd=self.checkout, env=self.env,
+            text=True, capture_output=True, check=True,
+        ).stdout.strip()
+
+    def write_pair(self, directory, stars):
+        snapshot = activity.collect(Fixture(repos=[repo(1, stars)]), NOW)
+        for theme in ("light", "dark"):
+            (directory / f"activity-{theme}.svg").write_bytes(activity.render(snapshot, theme))
+
+    def publish(self):
+        return subprocess.run(
+            ["/bin/bash", str(ROOT / "scripts/publish-profile-activity.sh"), str(self.pair)],
+            cwd=self.checkout, env=self.env, text=True, capture_output=True,
+        )
+
+    def remote_refs(self):
+        return dict(line.split()[::-1] for line in self.git("show-ref", bare=True).splitlines())
+
+    def assert_publish_refused(self, message):
+        before = self.remote_refs()
+        result = self.publish()
+        self.assertEqual(self.remote_refs(), before, result.stdout + result.stderr)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertRegex(result.stderr, message)
+
+    def test_unchanged_pair_keeps_local_commit_and_remote_refs(self):
+        self.write_pair(self.pair, 1)
+        before = self.remote_refs()
+        result = self.publish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git("rev-parse", "HEAD"), before[self.branch])
+        self.assertEqual(self.remote_refs(), before)
+
+    def test_changed_pair_updates_only_generated_branch_and_exact_tree(self):
+        before = self.remote_refs()
+        result = self.publish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        head = self.git("rev-parse", "HEAD")
+        self.assertNotEqual(head, before[self.branch])
+        self.assertEqual(self.remote_refs(), {**before, self.branch: head})
+        self.assertEqual(self.git("rev-parse", f"{head}^", bare=True), before[self.branch])
+        self.assertEqual(
+            self.git("ls-tree", "--format=%(objectmode) %(objecttype) %(path)", head, bare=True),
+            "100644 blob activity-dark.svg\n100644 blob activity-light.svg",
+        )
+        for name in self.names:
+            self.assertEqual(self.git("show", f"{head}:{name}", bare=True),
+                             (self.pair / name).read_text().rstrip("\n"))
+
+    def test_refuses_missing_artifact(self):
+        (self.pair / self.names[0]).unlink()
+        self.assert_publish_refused("Expected exactly two SVG artifacts")
+
+    def test_refuses_extra_artifact(self):
+        (self.pair / ".extra").write_text("Unexpected artifact")
+        self.assert_publish_refused("Expected exactly two SVG artifacts")
+
+    def test_refuses_symlink_artifact(self):
+        artifact = self.pair / self.names[0]
+        artifact.unlink()
+        artifact.symlink_to(self.checkout / self.names[0])
+        self.assert_publish_refused("Expected a regular file")
+
+    def test_refuses_invalid_svg_in_either_theme(self):
+        for name in self.names:
+            with self.subTest(name=name):
+                self.write_pair(self.pair, 2)
+                (self.pair / name).write_text(f'<svg xmlns="{activity.SVG_NS}"><script/></svg>')
+                self.assert_publish_refused("Unexpected generated SVG element")
+
+    def test_refuses_invalid_existing_tree(self):
+        (self.checkout / "extra").write_text("Unexpected tree entry")
+        self.git("add", "extra")
+        self.git("commit", "-m", "Unexpected tree entry")
+        self.git("push", "origin", f"HEAD:{self.branch}")
+        self.assert_publish_refused("Expected exactly two regular SVGs in the Git tree")
+
+    def test_refuses_remote_moved_to_ancestor_even_though_push_can_fast_forward(self):
+        self.git("update-ref", self.branch, self.main, bare=True)
+        self.assert_publish_refused("The generated branch is missing or changed since checkout")
+
+    def test_refuses_non_fast_forward(self):
+        head = self.git("rev-parse", "HEAD")
+        advanced = self.git("-c", "user.name=Offline Test", "-c", "user.email=test@example.invalid",
+                            "commit-tree", f"{head}^{{tree}}", "-p", head, "-m", "Remote advance",
+                            bare=True)
+        self.git("update-ref", self.branch, advanced, bare=True)
+        self.assert_publish_refused("missing or changed since checkout|fetch first|non-fast-forward")
+
+    def test_refuses_missing_remote_branch(self):
+        self.git("update-ref", "-d", self.branch, bare=True)
+        self.assert_publish_refused("The generated branch is missing or changed since checkout")
 
 
 if __name__ == "__main__":
