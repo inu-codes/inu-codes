@@ -374,6 +374,15 @@ class ActivityTests(unittest.TestCase):
                     theme: activity.render(snapshot, theme) for theme in activity.PALETTES
                 })
 
+    def test_publication_week_rolls_over_at_monday_midnight_utc(self):
+        sunday = datetime(2026, 2, 1, 23, 59, tzinfo=timezone.utc)
+        monday = datetime(2026, 2, 2, 0, 0, tzinfo=timezone.utc)
+        for current, other in ((sunday, monday), (monday, sunday)):
+            with self.subTest(current=current):
+                activity.validate_publication_week(activity.collect(Fixture(), current), current)
+                with self.assertRaisesRegex(activity.InvalidData, "must show the current UTC week"):
+                    activity.validate_publication_week(activity.collect(Fixture(), other), current)
+
 
 class ProfileChecks(unittest.TestCase):
     def test_static_images_and_motion(self):
@@ -473,6 +482,7 @@ class PublishTests(unittest.TestCase):
     names = ("activity-dark.svg", "activity-light.svg")
 
     def setUp(self):
+        self.now = datetime.now(timezone.utc)
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -505,8 +515,9 @@ class PublishTests(unittest.TestCase):
             text=True, capture_output=True, check=True,
         ).stdout.strip()
 
-    def write_pair(self, directory, stars):
-        snapshot = activity.collect(Fixture(repos=[repo(1, stars)]), NOW)
+    def write_pair(self, directory, stars, *, week_offset=0):
+        now = self.now + timedelta(weeks=week_offset)
+        snapshot = activity.collect(Fixture(repos=[repo(1, stars)]), now)
         for theme in ("light", "dark"):
             (directory / f"activity-{theme}.svg").write_bytes(activity.render(snapshot, theme))
 
@@ -562,6 +573,32 @@ class PublishTests(unittest.TestCase):
         for name in self.names:
             self.assertEqual(self.git("rev-parse", f"{head}:{name}", bare=True),
                              self.git("hash-object", "--", str(self.pair / name)))
+
+    def test_refuses_previous_and_future_week_pairs(self):
+        head = self.git("rev-parse", "HEAD")
+        for offset in (-1, 1):
+            with self.subTest(week_offset=offset):
+                self.write_pair(self.pair, 2, week_offset=offset)
+                self.assert_publish_refused("must show the current UTC week")
+                self.assertEqual(self.git("rev-parse", "HEAD"), head)
+                self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_refuses_unchanged_previous_week_pair(self):
+        self.write_pair(self.checkout, 1, week_offset=-1)
+        self.git("commit", "-am", "Previous week's pair")
+        self.git("push", "origin", f"HEAD:{self.branch}")
+        self.write_pair(self.pair, 1, week_offset=-1)
+        self.assert_publish_refused("must show the current UTC week")
+
+    def test_refuses_stale_rerun_after_current_week_publication(self):
+        result = self.publish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        head = self.git("rev-parse", "HEAD")
+        self.assertEqual(self.remote_refs()[self.branch], head)
+        self.write_pair(self.pair, 1, week_offset=-1)
+        self.assert_publish_refused("must show the current UTC week")
+        self.assertEqual(self.git("rev-parse", "HEAD"), head)
+        self.assertEqual(self.git("status", "--porcelain"), "")
 
     def test_refuses_missing_artifact(self):
         (self.pair / self.names[0]).unlink()

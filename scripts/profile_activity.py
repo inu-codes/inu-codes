@@ -221,11 +221,15 @@ def repo_totals(fetch):
     return len(ids), stars
 
 
+def week_monday(now):
+    return now.date() - timedelta(days=now.weekday())
+
+
 def collect(fetch=fetch_page, now=None):
     rows = [row for page in pages(EVENTS, EVENT_PAGES, fetch, allow_cap=True) for row in page]
     repositories, stars = repo_totals(fetch)
     now = now if now is not None else datetime.now(timezone.utc)
-    monday = now.date() - timedelta(days=now.weekday())
+    monday = week_monday(now)
     first_week = monday - timedelta(weeks=3)
     counts = [0] * 4
     for instant in selected_events(rows, now):
@@ -343,6 +347,12 @@ def validate_svg_pair(images):
     for theme in PALETTES:
         if images[theme] != render(light, theme):
             raise InvalidData("Generated SVG does not match the expected theme render")
+    return light
+
+
+def validate_publication_week(snapshot, now):
+    if snapshot.weeks[-1] != week_monday(now.astimezone(timezone.utc)):
+        raise InvalidData("Generated SVG pair must show the current UTC week")
 
 
 def generate(destination, fetch=fetch_page, now=None):

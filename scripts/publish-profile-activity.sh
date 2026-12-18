@@ -29,14 +29,16 @@ for svg in activity-light.svg activity-dark.svg; do
 done
 
 python3 -IB - "$pair" "${BASH_SOURCE[0]%/*}" <<'PY'
+from datetime import datetime, timezone
 from pathlib import Path
 import sys
 
 sys.path.insert(0, sys.argv[2])
-from profile_activity import PALETTES, validate_svg_pair
+from profile_activity import PALETTES, validate_publication_week, validate_svg_pair
 
 pair = Path(sys.argv[1])
-validate_svg_pair({theme: (pair / f"activity-{theme}.svg").read_bytes() for theme in PALETTES})
+snapshot = validate_svg_pair({theme: (pair / f"activity-{theme}.svg").read_bytes() for theme in PALETTES})
+validate_publication_week(snapshot, datetime.now(timezone.utc))
 PY
 
 for svg in activity-light.svg activity-dark.svg; do
