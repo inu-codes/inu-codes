@@ -1,29 +1,51 @@
 # Inu（いぬ）
 
-I’m an independent developer. I research AI agent systems, build iOS and web products, and use AI to explore and develop new businesses.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/hero-dark.svg">
+  <img alt="Inu wordmark" src="./assets/hero-light.svg" width="640">
+</picture>
 
-## Current work
+Independent developer · Mobile & Web Engineer. I build iOS and web products and research AI agents and harness engineering.
 
-- **AI agents and harness engineering** — I study and prototype the tools, workflows, and evaluation methods that support AI agents. My focus is on building systems that can adapt as AI models improve.
-- **Aelios OS** — I’m developing a workspace for coordinating work with AI agents. I use tools such as Grok for research, business operations, and evaluating new opportunities.
-- **iOS and web products** — I build with Swift, SwiftUI, and TypeScript. [Totonou Fixed Costs](https://apps.apple.com/jp/app/id6469480108) is my iPhone app for tracking recurring expenses and seeing how much is left to spend.
+Open to discussing remote contract projects for iOS, mobile, and web.
 
-## Freelance / contract work (available)
-I take on iOS (SwiftUI), mobile (React Native) and web (Next.js / TypeScript) development as a contractor, including projects where AI is part of the development process. Remote.
-- Services: https://aelios.jp/build/
-- Portfolio: https://aelios.jp/portfolio/
+[Services](https://aelios.jp/build/) · [Portfolio](https://aelios.jp/portfolio/) · [Contact](https://aelios.jp/#c)
+
+## Selected work
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/selected-work-dark.svg">
+  <img alt="Aelios OS, in development. AI agents and harness research, ongoing. Totonou, shipped iPhone app." src="./assets/selected-work-light.svg" width="640">
+</picture>
+
+### Aelios OS
+
+I’m developing a workspace for coordinating work with AI agents. [Aelios studio](https://aelios.jp/)
+
+### AI agents & harness research
+
+I research and prototype tools, workflows, and evaluation methods that help agent systems adapt as AI models change.
+
+### Totonou Fixed Costs
+
+An iPhone app for tracking recurring expenses and seeing how much money is left to spend. [View on the App Store](https://apps.apple.com/jp/app/id6469480108)
+
+## Skills & Technologies
+
+- **Mobile** · Swift, SwiftUI, React Native, BLE, HealthKit
+- **Web** · React, Next.js, TypeScript
+- **Backend & integration** · AWS Amplify, Supabase, MCP
+- **Tools** · Git, Figma, GitHub Copilot
+
+## Public GitHub activity
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/inu-codes/inu-codes/profile-generated/activity-dark.svg">
+  <img alt="Weekly public GitHub events, public repositories, and stars" src="https://raw.githubusercontent.com/inu-codes/inu-codes/profile-generated/activity-light.svg" width="640">
+</picture>
+
+The chart shows selected public GitHub account events across four UTC weeks, including the current partial week. Account events can include AI-assisted work. The chart excludes private activity, and event counts cannot measure human work. [Sources and counting method](./docs/PROFILE.md#public-github-activity)
 
 ## 日本語
 
-個人開発者のInu（いぬ）です。AIエージェント基盤を研究し、iOS・Webプロダクトの開発や、AIを活用した事業開発に取り組んでいます。
-
-- **AIエージェントとハーネスエンジニアリング** ― エージェントを支えるツールやワークフロー、評価方法を研究・試作し、AIモデルが進化しても取り入れやすいシステムを設計しています。
-- **Aelios OS** ― AIエージェントと進める作業を管理するワークスペースを開発中です。Grokなどを調査、事業運営、新しい事業機会の検証に活用しています。
-- **iOS・Webプロダクト** ― Swift、SwiftUI、TypeScriptを使って開発しています。iPhoneアプリ「[ととのう固定費](https://apps.apple.com/jp/app/id6469480108)」では、毎月の固定費をまとめ、使えるお金を確認できます。
-
-## 業務委託（受注中）
-iOS（SwiftUI）・モバイル（React Native）・Web（Next.js / TypeScript）の開発を、業務委託でお受けしています。AI を開発に組み合わせる進め方にも対応します。リモート可。
-- ご案内: https://aelios.jp/build/
-- ポートフォリオ: https://aelios.jp/portfolio/
-
-[Website / ウェブサイト](https://aelios.jp/) · [Contact / お問い合わせ](https://aelios.jp/#c)
+個人開発者の Inu（いぬ）です。iOS・Web プロダクトを開発しながら、AI エージェントを支えるツールや評価方法を研究・試作しています。固定費と使えるお金を確認できる iPhone アプリ「[ととのう固定費](https://apps.apple.com/jp/app/id6469480108)」を公開しています。リモートの業務委託についても[ご相談ください](https://aelios.jp/#c)。

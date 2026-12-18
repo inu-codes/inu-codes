@@ -1,0 +1,60 @@
+name: Refresh profile activity
+
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: profile-generated-refresh
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    if: github.repository == 'inu-codes/inu-codes' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Run offline checks
+        run: python3 -B -m unittest discover -s tests -v
+      - name: Render public activity
+        run: python3 -B scripts/profile_activity.py "$RUNNER_TEMP/profile-activity"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: profile-activity
+          path: ${{ runner.temp }}/profile-activity/*.svg
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    if: github.repository == 'inu-codes/inu-codes' && github.ref == 'refs/heads/main'
+    needs: generate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: profile-activity
+          path: ${{ runner.temp }}/profile-pair
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: reviewed
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/profile-generated
+          path: generated
+      - name: Publish only the SVG pair
+        working-directory: generated
+        shell: bash
+        run: bash ../reviewed/scripts/publish-profile-activity.sh "$RUNNER_TEMP/profile-pair"
