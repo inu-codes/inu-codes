@@ -2,6 +2,7 @@
 set -euo pipefail
 
 pair=${1:?Expected the SVG artifact directory}
+generated_ref=refs/heads/profile-generated
 expected_tree=$'100644 blob activity-dark.svg\n100644 blob activity-light.svg'
 
 verify_tree() {
@@ -32,10 +33,10 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, sys.argv[2])
-from profile_activity import validate_svg
+from profile_activity import PALETTES, validate_svg_pair
 
-for name in ("activity-light.svg", "activity-dark.svg"):
-    validate_svg((Path(sys.argv[1]) / name).read_bytes())
+pair = Path(sys.argv[1])
+validate_svg_pair({theme: (pair / f"activity-{theme}.svg").read_bytes() for theme in PALETTES})
 PY
 
 for svg in activity-light.svg activity-dark.svg; do
@@ -45,15 +46,22 @@ git add -- activity-light.svg activity-dark.svg
 verify_tree "$(git write-tree)"
 git diff --cached --check
 changed=$(git diff --cached --name-only)
-case "$changed" in
-  '') exit 0 ;;
-  activity-dark.svg|activity-light.svg|$'activity-dark.svg\nactivity-light.svg') ;;
-  *) exit 1 ;;
-esac
 
 # Refuse branch creation or replacement if the remote moves after checkout.
 export PROFILE_BASE
 PROFILE_BASE=$(git rev-parse HEAD)
+case "$changed" in
+  '')
+    if ! remote=$(git ls-remote --exit-code --refs origin "$generated_ref") ||
+       [[ "$remote" != "$PROFILE_BASE"$'\t'"$generated_ref" ]]; then
+      echo "The generated branch is missing or changed since checkout." >&2
+      exit 1
+    fi
+    exit 0 ;;
+  activity-dark.svg|activity-light.svg|$'activity-dark.svg\nactivity-light.svg') ;;
+  *) exit 1 ;;
+esac
+
 hooks=$(mktemp -d)
 trap 'rm -rf -- "$hooks"' EXIT
 cat > "$hooks/pre-push" <<'HOOK'
@@ -72,4 +80,4 @@ git -c core.hooksPath="$hooks" -c user.name='github-actions[bot]' \
     -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
     commit -m 'Refresh public activity SVGs'
 verify_tree HEAD
-git -c core.hooksPath="$hooks" push origin HEAD:refs/heads/profile-generated
+git -c core.hooksPath="$hooks" push origin "HEAD:$generated_ref"

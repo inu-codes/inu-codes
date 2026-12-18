@@ -2,7 +2,7 @@
 
 import argparse
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from http.client import HTTPException
 import json
 from pathlib import Path
@@ -21,6 +21,9 @@ API = f"https://api.github.com/users/{ACCOUNT}"
 EVENTS = f"{API}/events/public?per_page=100"
 REPOS = f"{API}/repos?type=owner&per_page=100"
 PAGE_SIZE = 100
+EVENT_PAGES = 3
+REPO_PAGES = 30
+MAX_GITHUB_INT = 2**63 - 1
 GENERATED_BRANCH = "profile-generated"
 GENERATED_REPO = f"{ACCOUNT}/{ACCOUNT}"
 EVENT_TYPES = {
@@ -33,6 +36,9 @@ PALETTES = {
     "dark": ("#191919", "#f4f3ef", "#bebdb7", "#63625e"),
 }
 SVG_NS = "http://www.w3.org/2000/svg"
+WEEK_ROWS = (143, 191, 239, 287)
+DATE_X, COUNT_X = 32, 608
+REPOS_X, STARS_X, TOTALS_Y = 32, 350, 357
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 
 
@@ -90,10 +96,13 @@ def fetch_page(url):
 
 def pages(endpoint, limit, fetch, *, allow_cap=False):
     last_page = None
+    next_promised = False
     for page in range(1, limit + 1):
         rows, links = fetch(f"{endpoint}&page={page}")
         if type(rows) is not list or len(rows) > PAGE_SIZE:
             raise InvalidData("Invalid GitHub page")
+        if next_promised and not rows:
+            raise InvalidData("Advertised GitHub next page is empty")
         linked_pages = {}
         for link in links.split(",") if links else ():
             match = re.fullmatch(r'\s*<([^<>]+)>;\s*rel="(next|prev|first|last)"\s*', link)
@@ -124,12 +133,13 @@ def pages(endpoint, limit, fetch, *, allow_cap=False):
         yield rows
         if len(rows) < PAGE_SIZE or page == last_page:
             return
+        next_promised = next_page is not None
     if not allow_cap:
         raise InvalidData("Could not verify the end of the repository listing")
 
 
 def require_int(value, minimum):
-    if type(value) is not int or not minimum <= value <= 2**63 - 1:
+    if type(value) is not int or not minimum <= value <= MAX_GITHUB_INT:
         raise InvalidData("Invalid GitHub integer")
     return value
 
@@ -195,7 +205,7 @@ def selected_events(rows, now):
 def repo_totals(fetch):
     ids = set()
     stars = 0
-    for rows in pages(REPOS, 30, fetch):
+    for rows in pages(REPOS, REPO_PAGES, fetch):
         for row in rows:
             if (
                 type(row) is not dict or row.get("private") is not False
@@ -212,7 +222,7 @@ def repo_totals(fetch):
 
 
 def collect(fetch=fetch_page, now=None):
-    rows = [row for page in pages(EVENTS, 3, fetch, allow_cap=True) for row in page]
+    rows = [row for page in pages(EVENTS, EVENT_PAGES, fetch, allow_cap=True) for row in page]
     repositories, stars = repo_totals(fetch)
     now = now if now is not None else datetime.now(timezone.utc)
     monday = now.date() - timedelta(days=now.weekday())
@@ -223,7 +233,7 @@ def collect(fetch=fetch_page, now=None):
         if 0 <= week < len(counts):
             counts[week] += 1
     weeks = tuple(first_week + timedelta(weeks=week) for week in range(4))
-    return Snapshot(weeks, tuple(counts), len(rows) == 3 * PAGE_SIZE, repositories, stars)
+    return Snapshot(weeks, tuple(counts), len(rows) == EVENT_PAGES * PAGE_SIZE, repositories, stars)
 
 
 def render(snapshot, theme):
@@ -253,18 +263,17 @@ def render(snapshot, theme):
     label(sans, 32, 54, "Public GitHub activity", 40, ink)
     label(mono, 32, 92, "EVENTS BY WEEK · UTC", 26, secondary)
     scale = max(1, *snapshot.counts)
-    for index, (week, count, count_label) in enumerate(zip(snapshot.weeks, snapshot.counts, labels)):
-        y = 143 + index * 48
-        label(mono, 32, y, week.isoformat(), 28, ink)
+    for index, (y, week, count, count_label) in enumerate(zip(WEEK_ROWS, snapshot.weeks, snapshot.counts, labels)):
+        label(mono, DATE_X, y, week.isoformat(), 28, ink)
         ET.SubElement(root, "rect", x="221", y=str(y - 16), width="300", height="12", rx="6", fill=line)
         if count:
             ET.SubElement(root, "rect", x="221", y=str(y - 16), width=str(max(4, count * 300 // scale)),
                           height="12", rx="6", fill=secondary if index == 3 else ink)
-        label(mono, 608, y, count_label, 28, ink, "end")
+        label(mono, COUNT_X, y, count_label, 28, ink, "end")
 
     ET.SubElement(root, "line", x1="32", x2="608", y1="314", y2="314", stroke=line)
-    label(sans, 32, 357, f"{snapshot.repositories:,}", 38, ink)
-    label(sans, 350, 357, f"{snapshot.stars:,}", 38, ink)
+    label(sans, REPOS_X, TOTALS_Y, f"{snapshot.repositories:,}", 38, ink)
+    label(sans, STARS_X, TOTALS_Y, f"{snapshot.stars:,}", 38, ink)
     label(sans, 32, 389, "Public repositories", 26, secondary)
     label(sans, 350, 389, "Stars received", 26, secondary)
     label(sans, 32, 430, "Source: GitHub REST API · Current week partial", 24, secondary)
@@ -296,21 +305,58 @@ def validate_svg(data):
             or any("url(" in value.lower() for value in node.attrib.values())
         ):
             raise InvalidData("Unexpected generated SVG element or attribute")
+    return root
+
+
+def svg_snapshot(root):
+    def field(x, y):
+        return root.findtext(f".//{{{SVG_NS}}}text[@x='{x}'][@y='{y}']", default="")
+
+    labels = tuple(field(COUNT_X, y) for y in WEEK_ROWS)
+    capped = labels[0].startswith("≥")
+    try:
+        weeks = tuple(date.fromisoformat(field(DATE_X, y)) for y in WEEK_ROWS)
+        counts = tuple(int(label.removeprefix("≥")) for label in labels)
+        repositories = int(field(REPOS_X, TOTALS_Y).replace(",", ""))
+        stars = int(field(STARS_X, TOTALS_Y).replace(",", ""))
+    except ValueError:
+        raise InvalidData("Missing or invalid generated SVG date or number") from None
+    event_count = sum(counts)
+    event_limit = EVENT_PAGES * PAGE_SIZE
+    if (
+        weeks[0].weekday() != 0
+        or any(week - weeks[0] != timedelta(weeks=index) for index, week in enumerate(weeks))
+        or any(label.startswith("≥") != capped for label in labels)
+        or any(count < 0 for count in counts)
+        or event_count > event_limit or event_count == event_limit and not capped
+        or not 0 <= repositories <= REPO_PAGES * PAGE_SIZE
+        or not 0 <= stars <= repositories * MAX_GITHUB_INT
+    ):
+        raise InvalidData("Invalid generated SVG activity snapshot")
+    return Snapshot(weeks, counts, capped, repositories, stars)
+
+
+def validate_svg_pair(images):
+    light, dark = (svg_snapshot(validate_svg(images[theme])) for theme in PALETTES)
+    if light != dark:
+        raise InvalidData("Generated SVGs contain different activity snapshots")
+    for theme in PALETTES:
+        if images[theme] != render(light, theme):
+            raise InvalidData("Generated SVG does not match the expected theme render")
 
 
 def generate(destination, fetch=fetch_page, now=None):
     if destination.exists() or destination.is_symlink():
         raise InvalidData("Staging directory already exists")
     snapshot = collect(fetch, now)
-    images = {f"activity-{theme}.svg": render(snapshot, theme) for theme in PALETTES}
-    for data in images.values():
-        validate_svg(data)
+    images = {theme: render(snapshot, theme) for theme in PALETTES}
+    validate_svg_pair(images)
 
     with tempfile.TemporaryDirectory(dir=destination.parent) as temporary:
         output = Path(temporary) / "activity"
         output.mkdir()
-        for name, data in images.items():
-            (output / name).write_bytes(data)
+        for theme, data in images.items():
+            (output / f"activity-{theme}.svg").write_bytes(data)
         output.rename(destination)
 
 

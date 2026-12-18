@@ -1,4 +1,5 @@
-from datetime import datetime, timezone
+from dataclasses import replace
+from datetime import date, datetime, timedelta, timezone
 from email.message import Message
 import os
 from pathlib import Path
@@ -126,6 +127,12 @@ class ActivityTests(unittest.TestCase):
         terminal.pages[first] = rows, f'{link}, <{third}>; rel="last"'
         self.assertTrue(activity.collect(terminal, NOW).capped)
         self.assertNotIn(f"{activity.EVENTS}&page=4", terminal.calls)
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "stage"
+            activity.generate(output, fixture, NOW)
+            for theme in activity.PALETTES:
+                self.assertEqual((output / f"activity-{theme}.svg").read_bytes(),
+                                 activity.render(snapshot, theme))
 
     def test_repo_pagination_complete_or_fail(self):
         rows = [repo(n, 1) for n in range(1, 102)]
@@ -193,6 +200,46 @@ class ActivityTests(unittest.TestCase):
         fixture.pages[first] = rows, f'{link}, <{second}>; rel="last"'
         with self.assertRaises(activity.InvalidData):
             activity.collect(fixture, NOW)
+
+    def test_empty_advertised_next_page_preserves_staged_pair(self):
+        for endpoint, rows in (
+            (activity.EVENTS, {"events": [event(n) for n in range(1, 101)]}),
+            (activity.REPOS, {"repos": [repo(n, 1) for n in range(1, 101)]}),
+        ):
+            for advertise_last in (False, True):
+                with self.subTest(endpoint=endpoint, advertise_last=advertise_last), \
+                     tempfile.TemporaryDirectory() as tmp:
+                    parent = Path(tmp)
+                    previous, failed = parent / "previous", parent / "failed"
+                    activity.generate(previous, Fixture(), NOW)
+                    previous_bytes = {p.name: p.read_bytes() for p in previous.iterdir()}
+                    fixture = Fixture(**rows)
+                    first, next_url = (f"{endpoint}&page={n}" for n in (1, 2))
+                    link = f'<{next_url}>; rel="next"'
+                    if advertise_last:
+                        link += f', <{next_url}>; rel="last"'
+                    fixture.pages[first] = fixture.pages[first][0], link
+                    with self.assertRaisesRegex(activity.InvalidData, "Advertised GitHub next page is empty"):
+                        activity.generate(failed, fixture, NOW)
+                    self.assertIn(next_url, fixture.calls)
+                    self.assertFalse(failed.exists())
+                    self.assertEqual(previous_bytes, {p.name: p.read_bytes() for p in previous.iterdir()})
+
+    def test_voluntary_empty_page_after_full_page_can_stage(self):
+        fixture = Fixture(events=[event(n) for n in range(1, 101)],
+                          repos=[repo(n, 1) for n in range(1, 101)])
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "stage"
+            activity.generate(output, fixture, NOW)
+            weeks = tuple(date(2026, 1, 5) + timedelta(weeks=index) for index in range(4))
+            expected = activity.Snapshot(weeks, (0, 0, 0, 100), False, 100, 100)
+            for theme in activity.PALETTES:
+                self.assertEqual((output / f"activity-{theme}.svg").read_bytes(),
+                                 activity.render(expected, theme))
+            self.assertEqual(fixture.calls, [
+                f"{endpoint}&page={page}"
+                for endpoint in (activity.EVENTS, activity.REPOS) for page in (1, 2)
+            ])
 
     def test_only_exact_profile_repository_ref_is_excluded(self):
         for kind, payload in (
@@ -293,14 +340,39 @@ class ActivityTests(unittest.TestCase):
 
     def test_second_image_must_validate_before_staging(self):
         render = activity.render
-        with tempfile.TemporaryDirectory() as tmp, patch.object(
-            activity, "render", side_effect=lambda snapshot, theme:
-                b"<broken" if theme == "dark" else render(snapshot, theme)
+        for data, error in (
+            (b"<broken", ET.ParseError),
+            (f'<svg xmlns="{activity.SVG_NS}"/>'.encode(), activity.InvalidData),
         ):
-            output = Path(tmp) / "stage"
-            with self.assertRaises(ET.ParseError):
-                activity.generate(output, Fixture(), NOW)
-            self.assertFalse(output.exists())
+            with self.subTest(data=data), tempfile.TemporaryDirectory() as tmp, patch.object(
+                activity, "render", side_effect=lambda snapshot, theme:
+                    data if theme == "dark" else render(snapshot, theme)
+            ):
+                output = Path(tmp) / "stage"
+                with self.assertRaises(error):
+                    activity.generate(output, Fixture(), NOW)
+                self.assertFalse(output.exists())
+
+    def test_pair_rejects_impossible_snapshots_even_when_rendered_exactly(self):
+        valid = activity.collect(Fixture(events=[event(n) for n in range(1, 301)],
+                                         repos=[repo(1, activity.MAX_GITHUB_INT), repo(2, 1)]), NOW)
+        activity.validate_svg_pair({theme: activity.render(valid, theme) for theme in activity.PALETTES})
+        for snapshot in (
+            replace(valid, weeks=tuple(week + timedelta(days=1) for week in valid.weeks)),
+            replace(valid, weeks=(*valid.weeks[:3], valid.weeks[3] + timedelta(weeks=1))),
+            replace(valid, capped=False),
+            replace(valid, counts=(0, 0, 1, 300)),
+            replace(valid, counts=(-1, 0, 0, 300)),
+            replace(valid, repositories=3001),
+            replace(valid, repositories=1),
+            replace(valid, stars=-1),
+        ):
+            with self.subTest(snapshot=snapshot), self.assertRaisesRegex(
+                activity.InvalidData, "Invalid generated SVG activity snapshot"
+            ):
+                activity.validate_svg_pair({
+                    theme: activity.render(snapshot, theme) for theme in activity.PALETTES
+                })
 
 
 class ProfileChecks(unittest.TestCase):
@@ -449,8 +521,11 @@ class PublishTests(unittest.TestCase):
 
     def assert_publish_refused(self, message):
         before = self.remote_refs()
+        tree = self.git("rev-parse", f"{self.branch}^{{tree}}", bare=True) if self.branch in before else None
         result = self.publish()
         self.assertEqual(self.remote_refs(), before, result.stdout + result.stderr)
+        if tree is not None:
+            self.assertEqual(self.git("rev-parse", f"{self.branch}^{{tree}}", bare=True), tree)
         self.assertNotEqual(result.returncode, 0)
         self.assertRegex(result.stderr, message)
 
@@ -461,6 +536,16 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.git("rev-parse", "HEAD"), before[self.branch])
         self.assertEqual(self.remote_refs(), before)
+
+    def test_unchanged_pair_refuses_missing_or_moved_remote(self):
+        self.write_pair(self.pair, 1)
+        head = self.git("rev-parse", "HEAD")
+        for update in (("-d", self.branch), (self.branch, self.main)):
+            with self.subTest(update=update):
+                self.git("update-ref", *update, bare=True)
+                self.assert_publish_refused("The generated branch is missing or changed since checkout")
+                self.assertEqual(self.git("rev-parse", "HEAD"), head)
+                self.assertEqual(self.git("status", "--porcelain"), "")
 
     def test_changed_pair_updates_only_generated_branch_and_exact_tree(self):
         before = self.remote_refs()
@@ -475,8 +560,8 @@ class PublishTests(unittest.TestCase):
             "100644 blob activity-dark.svg\n100644 blob activity-light.svg",
         )
         for name in self.names:
-            self.assertEqual(self.git("show", f"{head}:{name}", bare=True),
-                             (self.pair / name).read_text().rstrip("\n"))
+            self.assertEqual(self.git("rev-parse", f"{head}:{name}", bare=True),
+                             self.git("hash-object", "--", str(self.pair / name)))
 
     def test_refuses_missing_artifact(self):
         (self.pair / self.names[0]).unlink()
@@ -498,6 +583,33 @@ class PublishTests(unittest.TestCase):
                 self.write_pair(self.pair, 2)
                 (self.pair / name).write_text(f'<svg xmlns="{activity.SVG_NS}"><script/></svg>')
                 self.assert_publish_refused("Unexpected generated SVG element")
+
+    def test_refuses_allowlisted_but_incomplete_svg(self):
+        dark = self.pair / self.names[0]
+        original = dark.read_bytes()
+        for data, message in (
+            (f'<svg xmlns="{activity.SVG_NS}"/>'.encode(), "Missing or invalid generated SVG date or number"),
+            (original.replace(b">2</text>", b"></text>"), "Missing or invalid generated SVG date or number"),
+            (original.replace(b">Stars received</text>", b"></text>"), "does not match the expected theme render"),
+        ):
+            with self.subTest(message=message, size=len(data)):
+                self.assertNotEqual(data, original)
+                activity.validate_svg(data)
+                dark.write_bytes(data)
+                head = self.git("rev-parse", "HEAD")
+                self.assert_publish_refused(message)
+                self.assertEqual(self.git("rev-parse", "HEAD"), head)
+                self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_refuses_wrong_theme(self):
+        (self.pair / self.names[0]).write_bytes((self.pair / self.names[1]).read_bytes())
+        self.assert_publish_refused("does not match the expected theme render")
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_refuses_distinct_valid_snapshots(self):
+        (self.pair / self.names[0]).write_bytes((self.checkout / self.names[0]).read_bytes())
+        self.assert_publish_refused("Generated SVGs contain different activity snapshots")
+        self.assertEqual(self.git("status", "--porcelain"), "")
 
     def test_refuses_invalid_existing_tree(self):
         (self.checkout / "extra").write_text("Unexpected tree entry")
