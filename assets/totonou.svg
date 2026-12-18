@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="226" viewBox="0 0 640 226" role="img" aria-labelledby="title">
+  <title id="title">Totonou Fixed Costs — recurring expenses and available money</title>
+  <rect x="1" y="1" width="638" height="224" rx="18" fill="#202020" stroke="#666561" stroke-width="2"/>
+  <path d="M36 55H604" stroke="#666561"/>
+  <text x="36" y="39" fill="#dedcd5" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="25" letter-spacing="2">MONTHLY BUDGET</text>
+  <path d="M110 91v79m194-79v79m194-79v79M36 130h568" fill="none" stroke="#454542" stroke-dasharray="4 6"/>
+  <g fill="none" stroke="#a7a59e" stroke-width="2">
+    <rect x="38" y="82" width="163" height="29" rx="6"/>
+    <rect x="38" y="119" width="163" height="29" rx="6"/>
+    <rect x="38" y="156" width="163" height="29" rx="6"/>
+    <path d="M54 96h70m-70 37h96m-96 37h48M211 96h29l76 37m-105 0h105m-105 37h29l76-37h61m-11-10 11 10-11 10"/>
+  </g>
+  <rect x="397" y="82" width="207" height="103" rx="10" fill="#eeede7"/>
+  <text x="416" y="121" fill="#202020" font-family="system-ui, -apple-system, sans-serif" font-size="27" font-weight="650">Available</text>
+  <text x="416" y="154" fill="#202020" font-family="system-ui, -apple-system, sans-serif" font-size="27" font-weight="650">to spend</text>
+</svg>
